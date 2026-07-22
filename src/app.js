@@ -1,33 +1,85 @@
-// Galaxy Device Issue Triage Console - frontend (STARTER skeleton)
-//
-// 현재는 GET /api/issues 만 호출하는 뼈대입니다.
-// Frontend Agent(task_003_frontend)가 아래 TODO를 완성해야 합니다.
-//   1. GET /api/issues 로 이슈 목록을 가져온다.
-//   2. 각 issue 를 triage 엔드포인트로 POST 해서 분류 결과를 받는다. (정확한 경로는 task 명세 참고)
-//   3. issue + 분류결과를 카드로 #issue-board 에 렌더링한다.
-//   4. P0/P1/P2 개수와 Owner Review 개수를 #summary-* 에 표시한다.
-//   5. #filter-bar 에 필터 버튼(All/P0/P1/P2/Camera/Battery/Connectivity/Foldable UX/UI/Performance)을 만든다.
-//   6. 필터 클릭 시 해당 카드만 보이도록 한다.
-//   7. P0 카드는 card-p0 클래스로 강조한다.
-//
-// 이 상태에서는 scripts/check_dom.py 가 FAIL 이어야 정상입니다.
+const FILTERS = ["All", "P0", "P1", "P2", "Camera", "Battery", "Connectivity", "Foldable UX", "UI", "Performance"];
+let triagedIssues = [];
+let activeFilter = "All";
 
-async function loadIssues() {
-  const res = await fetch("/api/issues");
-  if (!res.ok) {
-    throw new Error("failed to fetch issues: " + res.status);
-  }
-  const issues = await res.json();
-  console.log("[app] loaded issues:", issues.length);
-
-  // TODO: 각 issue 를 triage 엔드포인트로 POST 해서 분류하고, 카드로 렌더링하세요.
-  // TODO: summary 집계와 필터 버튼을 구현하세요.
+async function requestJson(url, options) {
+  const response = await fetch(url, options);
+  if (!response.ok) throw new Error("Request failed: " + response.status);
+  return response.json();
 }
 
-loadIssues().catch((err) => {
-  console.error(err);
-  const panel = document.getElementById("error-panel");
-  if (panel) {
-    panel.textContent = "이슈를 불러오지 못했습니다. 서버가 실행 중인지 확인하세요.";
+function escapeHtml(value) {
+  return String(value == null ? "" : value).replace(/&/g, "&amp;").replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;").replace(/\"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function renderFilters() {
+  const bar = document.getElementById("filter-bar");
+  bar.innerHTML = FILTERS.map((filter) => '<button type="button" class="filter-button' +
+    (filter === activeFilter ? " is-active" : "") + '" data-filter="' + escapeHtml(filter) + '">' +
+    escapeHtml(filter) + "</button>").join("");
+  bar.querySelectorAll(".filter-button").forEach((button) => button.addEventListener("click", () => {
+    activeFilter = button.dataset.filter;
+    renderFilters();
+    renderBoard();
+  }));
+}
+
+function renderSummary() {
+  const counts = { P0: 0, P1: 0, P2: 0, review: 0 };
+  triagedIssues.forEach(({ result }) => {
+    counts[result.priority] += 1;
+    if (result.ownerReview) counts.review += 1;
+  });
+  document.getElementById("summary-p0").textContent = counts.P0;
+  document.getElementById("summary-p1").textContent = counts.P1;
+  document.getElementById("summary-p2").textContent = counts.P2;
+  document.getElementById("summary-review").textContent = counts.review;
+}
+
+function issueMatchesFilter(item) {
+  return activeFilter === "All" || item.result.priority === activeFilter || item.issue.area === activeFilter;
+}
+
+function renderBoard() {
+  const board = document.getElementById("issue-board");
+  const visible = triagedIssues.filter(issueMatchesFilter);
+  if (!visible.length) {
+    board.innerHTML = '<p class="placeholder">No issues match this filter.</p>';
+    return;
   }
+  board.innerHTML = visible.map(({ issue, result }) => {
+    const tests = (result.requiredTests || []).map(escapeHtml).join(", ");
+    return '<article class="card ' + (result.priority === "P0" ? "card-p0" : "") + '">' +
+      '<div class="card-header"><span class="priority priority-' + escapeHtml(result.priority) + '">' + escapeHtml(result.priority) +
+      '</span><span class="area">' + escapeHtml(issue.area) + '</span></div>' +
+      '<h2>' + escapeHtml(issue.title) + '</h2><p class="card-meta">' + escapeHtml(issue.id) + " · " + escapeHtml(issue.device) +
+      '</p><dl class="card-details"><div><dt>Severity</dt><dd>' + escapeHtml(issue.severity) + '</dd></div><div><dt>Repro</dt><dd>' +
+      escapeHtml(issue.reproRate) + '%</dd></div><div><dt>Impact</dt><dd>' + escapeHtml(issue.impactScope) +
+      '</dd></div></dl><p class="tests"><strong>Tests</strong> ' + tests + '</p><p class="owner"><strong>Owner</strong> ' +
+      escapeHtml(result.owner) + (result.ownerReview ? ' <span class="review-badge">Review required</span>' : "") +
+      '</p></article>';
+  }).join("");
+}
+
+async function triageIssue(issue) {
+  return requestJson("/api/triage", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(issue),
+  });
+}
+
+async function loadIssues() {
+  const issues = await requestJson("/api/issues");
+  triagedIssues = await Promise.all(issues.map(async (issue) => ({ issue, result: await triageIssue(issue) })));
+  renderSummary();
+  renderFilters();
+  renderBoard();
+}
+
+loadIssues().catch((error) => {
+  console.error("[app]", error);
+  const panel = document.getElementById("error-panel");
+  if (panel) panel.textContent = "Unable to load issue triage results. Check that the server is running.";
 });

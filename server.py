@@ -48,20 +48,55 @@ OWNER_BY_AREA = {
 
 
 def classify_issue(issue):
-    """STARTER STUB - intentionally incomplete.
+    """Classify one issue according to the task_003 triage rules."""
+    severity = issue.get("severity")
+    area = issue.get("area")
+    impact_scope = issue.get("impactScope")
+    repro_rate = issue.get("reproRate", 0)
 
-    Backend Agent (task_003_backend) must implement the full rules described
-    in tasks/acceptance.json so that scripts/check_api.py passes.
-    Right now every issue is forced to P2 with the minimum fields, so the
-    API check is expected to FAIL until this function is completed.
-    """
+    p0_by_severity = severity == "High" and impact_scope in ("System", "Multi-device")
+    p0_by_repro = repro_rate >= 70 and area in CRITICAL_AREAS
+    if p0_by_severity or p0_by_repro:
+        priority = "P0"
+        reasons = []
+        if p0_by_severity:
+            reasons.append("High severity with System or Multi-device impact")
+        if p0_by_repro:
+            reasons.append("High reproduction rate in a critical area")
+    elif severity == "Medium" or repro_rate >= 40 or impact_scope == "App-wide":
+        priority = "P1"
+        reasons = []
+        if severity == "Medium":
+            reasons.append("Medium severity")
+        if repro_rate >= 40:
+            reasons.append("Reproduction rate is at least 40 percent")
+        if impact_scope == "App-wide":
+            reasons.append("App-wide impact")
+    else:
+        priority = "P2"
+        reasons = ["Does not meet P0 or P1 criteria"]
+
+    required_tests = ["Smoke"]
+    if priority in ("P0", "P1"):
+        required_tests.append("Regression")
+    if impact_scope == "Multi-device":
+        required_tests.append("Device Matrix")
+    area_test = {
+        "Camera": "Camera Smoke",
+        "Battery": "Battery Drain",
+        "Connectivity": "Reconnect",
+        "Foldable UX": "Foldable Layout",
+    }.get(area)
+    if area_test and area_test not in required_tests:
+        required_tests.append(area_test)
+
     return {
         "id": issue.get("id"),
-        "priority": "P2",
-        "requiredTests": ["Smoke"],
-        "ownerReview": False,
-        "owner": "",
-        "reasons": ["TODO: classify_issue is not implemented yet"],
+        "priority": priority,
+        "requiredTests": required_tests,
+        "ownerReview": priority == "P0" or (priority == "P1" and area in CRITICAL_AREAS),
+        "owner": OWNER_BY_AREA.get(area, ""),
+        "reasons": reasons,
     }
 
 
